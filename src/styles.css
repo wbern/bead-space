@@ -79,8 +79,13 @@ h1 {
   flex: 1;
 }
 
-#reset {
+.actions {
   margin-left: auto;
+  display: flex;
+  gap: 7px;
+}
+
+.actions button {
   padding: 7px 11px;
   border: 1px solid rgb(151 194 235 / 36%);
   border-radius: 7px;
@@ -89,8 +94,8 @@ h1 {
   cursor: pointer;
 }
 
-#reset:hover,
-#reset:focus-visible {
+.actions button:hover,
+.actions button:focus-visible {
   border-color: #80cfff;
   background: rgb(65 151 207 / 30%);
   outline: none;
@@ -153,6 +158,13 @@ main {
   fill: #172236;
   stroke: #5e7590;
   stroke-width: 1.4px;
+}
+
+.crew-halo {
+  fill-opacity: 0.12;
+  stroke-width: 1.4px;
+  stroke-opacity: 0.48;
+  pointer-events: none;
 }
 
 .planet-sprite,
@@ -269,9 +281,17 @@ main {
     display: none;
   }
 
-  #reset {
+  .actions {
     flex-shrink: 0;
     margin-left: 0;
+  }
+
+  .actions button {
+    padding: 7px 9px;
+  }
+
+  #reset {
+    display: none;
   }
 
   main {

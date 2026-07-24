@@ -32,7 +32,10 @@ planet to isolate its neighborhood, and use **Reset view** to return home.
 - A ship patrolling several planets represents an owner spread across active
   tasks. Its curved route avoids planet centers and its fading trail follows the
   ship's actual recent path.
+- Active planets carry a subtle tint matching their crewmate.
 - A slow station orbit represents active but unassigned work.
+- **+ Planet** and **+ Crewmate** add temporary fictional objects in the browser
+  for quick experimentation.
 
 Edit `src/sample-data.js` to experiment with another safe dataset. The data
 contract is deliberately tiny: nodes have an ID, title, status, optional

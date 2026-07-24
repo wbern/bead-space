@@ -35,12 +35,17 @@ const stage = svg.append("g");
 const tooltip = document.querySelector("#tip");
 const summary = document.querySelector("#summary");
 const resetButton = document.querySelector("#reset");
+const addPlanetButton = document.querySelector("#add-planet");
+const addCrewmateButton = document.querySelector("#add-crewmate");
 const width = window.innerWidth;
 const height = window.innerHeight - (width <= 560 ? 60 : 66);
 
 if (!(tooltip instanceof HTMLElement)) throw new Error("Tooltip element is missing");
 if (!(summary instanceof HTMLElement)) throw new Error("Summary element is missing");
 if (!(resetButton instanceof HTMLButtonElement)) throw new Error("Reset button is missing");
+if (!(addPlanetButton instanceof HTMLButtonElement)) throw new Error("Add planet button is missing");
+if (!(addCrewmateButton instanceof HTMLButtonElement))
+  throw new Error("Add crewmate button is missing");
 
 let selectedId = null;
 
@@ -211,11 +216,29 @@ const linkSelection = stage
   .join("line")
   .attr("class", (link) => `link ${link.kind === "parent-child" ? "" : link.kind}`);
 
-const nodeSelection = stage
-  .append("g")
-  .selectAll("g.node")
-  .data(nodes)
-  .join("g")
+const nodeLayerSelection = stage.append("g");
+let nodeSelection = nodeLayerSelection.selectAll("g.node");
+
+function syncNodes() {
+  nodeSelection = nodeLayerSelection
+    .selectAll("g.node")
+    .data(nodes, (node) => node.id)
+    .join((enter) => {
+      const group = enter
+        .append("g")
+        .attr("class", "node")
+        .attr("tabindex", 0)
+        .attr("role", "button");
+
+      group
+        .append("circle")
+        .attr("class", "crew-halo")
+        .attr("r", (node) => radius(node) * 1.16);
+      group.append("circle").attr("class", "planet-core").attr("r", (node) => radius(node));
+      group.append("image").attr("class", "planet-sprite");
+      group.append("circle").attr("class", "selection-ring");
+      return group;
+    })
   .attr("class", "node")
   .attr("tabindex", 0)
   .attr("role", "button")
@@ -240,19 +263,24 @@ const nodeSelection = stage
     updateFocus();
   });
 
-nodeSelection.append("circle").attr("class", "planet-core").attr("r", (node) => radius(node));
-nodeSelection
-  .append("image")
-  .attr("class", "planet-sprite")
-  .attr("href", planetSprite)
-  .attr("x", (node) => -radius(node) * 1.45)
-  .attr("y", (node) => -radius(node) * 1.45)
-  .attr("width", (node) => radius(node) * 2.9)
-  .attr("height", (node) => radius(node) * 2.9);
-nodeSelection
-  .append("circle")
-  .attr("class", "selection-ring")
-  .attr("r", (node) => radius(node) * 1.48);
+  nodeSelection
+    .select(".crew-halo")
+    .attr("r", (node) => radius(node) * 1.16)
+    .attr("fill", ownerColor)
+    .attr("stroke", ownerColor)
+    .attr("opacity", (node) => (node.status === "in_progress" && node.assignee ? 1 : 0));
+  nodeSelection.select(".planet-core").attr("r", (node) => radius(node));
+  nodeSelection
+    .select(".planet-sprite")
+    .attr("href", planetSprite)
+    .attr("x", (node) => -radius(node) * 1.45)
+    .attr("y", (node) => -radius(node) * 1.45)
+    .attr("width", (node) => radius(node) * 2.9)
+    .attr("height", (node) => radius(node) * 2.9);
+  nodeSelection.select(".selection-ring").attr("r", (node) => radius(node) * 1.48);
+}
+
+syncNodes();
 
 const activeNodes = nodes.filter((node) => node.status === "in_progress");
 const ownerGroups = [...d3.group(activeNodes.filter((node) => node.assignee), (node) => node.assignee)]
@@ -309,7 +337,7 @@ const orbitSelection = stage
   .join("g")
   .attr("class", "orbit");
 
-orbitSelection.each(function drawOrbit(worker) {
+function drawOrbit(worker) {
   const node = worker.targets[0];
   const spinner = d3.select(this).append("g");
   if (motionAllowed) {
@@ -333,7 +361,9 @@ orbitSelection.each(function drawOrbit(worker) {
     .attr("width", 18)
     .attr("height", 18)
     .attr("transform", `rotate(180 ${orbitRadius} 0)`);
-});
+}
+
+orbitSelection.each(drawOrbit);
 
 const stationSelection = stage
   .append("g")
@@ -406,6 +436,15 @@ function reset() {
 svg.on("click", reset);
 resetButton.addEventListener("click", reset);
 
+let playfulPlanetCount = 0;
+let playfulCrewCount = 0;
+
+function updateSummary() {
+  const activeCount = nodes.filter((node) => node.status === "in_progress").length;
+  const clusterCount = new Set(nodes.map((node) => node.cluster)).size;
+  summary.textContent = `${nodes.length} fictional tasks · ${clusterCount} constellations · ${activeCount} active · ${patrolWorkers.length} patrol ship${patrolWorkers.length === 1 ? "" : "s"} · ${links.length} links`;
+}
+
 const timestamps = nodes.map((node) => Date.parse(node.createdAt));
 const oldest = Math.min(...timestamps);
 const newest = Math.max(...timestamps);
@@ -463,6 +502,62 @@ const simulation = d3
       });
     }
   });
+
+addPlanetButton.addEventListener("click", () => {
+  playfulPlanetCount += 1;
+  const id = `wanderer-${playfulPlanetCount}`;
+  const cluster = Object.keys(clusterAnchors)[playfulPlanetCount % Object.keys(clusterAnchors).length];
+  const [centerX, centerY] = clusterCenter({ cluster }, width, height);
+  const node = {
+    id,
+    title: `Discovered planet ${playfulPlanetCount}`,
+    cluster,
+    status: "open",
+    assignee: null,
+    createdAt: new Date().toISOString(),
+    degree: 0,
+    ageRadius: clusterSpan * 0.95,
+    x: centerX + (Math.random() - 0.5) * 80,
+    y: centerY + (Math.random() - 0.5) * 80,
+  };
+  nodes.push(node);
+  syncNodes();
+  simulation.nodes(nodes);
+  simulation.alpha(0.7).restart();
+  updateSummary();
+});
+
+addCrewmateButton.addEventListener("click", () => {
+  const candidates = nodes.filter((node) => node.status === "open" && !node.assignee);
+  if (candidates.length === 0) return;
+  playfulCrewCount += 1;
+  const node = candidates[hash(`crew-${playfulCrewCount}`) % candidates.length];
+  node.status = "in_progress";
+  node.assignee = `Guest ${playfulCrewCount}`;
+  syncNodes();
+
+  const worker = {
+    owner: node.assignee,
+    targets: [node],
+    color: ownerColor(node),
+    phase: hash(node.assignee) % 5000,
+  };
+  stage
+    .append("g")
+    .datum(worker)
+    .attr("class", "orbit playful-orbit")
+    .each(drawOrbit);
+  simulation.on("tick.playful-orbits", () => {
+    stage
+      .selectAll("g.playful-orbit")
+      .attr(
+        "transform",
+        (playfulWorker) =>
+          `translate(${playfulWorker.targets[0].x} ${playfulWorker.targets[0].y})`,
+      );
+  });
+  updateSummary();
+});
 
 if (motionAllowed) {
   const routeNodes = routeSelection.nodes();
@@ -524,5 +619,4 @@ nodeSelection.call(
     }),
 );
 
-const clusterCount = new Set(nodes.map((node) => node.cluster)).size;
-summary.textContent = `${nodes.length} fictional tasks · ${clusterCount} constellations · ${activeNodes.length} active · ${patrolWorkers.length} patrol ship${patrolWorkers.length === 1 ? "" : "s"} · ${links.length} links`;
+updateSummary();
