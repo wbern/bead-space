@@ -77,10 +77,10 @@ function shipSprite(node) {
 }
 
 function orbitSeconds(node) {
-  const timestamps = nodes.map((item) => Date.parse(item.createdAt));
-  const newest = Math.max(...timestamps);
-  const ageDays = Math.max(0, (newest - Date.parse(node.createdAt)) / 86_400_000);
-  return Math.min(9, 4 + Math.log1p(ageDays) * 0.8);
+  const startedAt = Date.parse(node.stateStartedAt ?? node.createdAt);
+  const ageHours = Math.max(0, (Date.now() - startedAt) / 3_600_000);
+  const personalVariation = (hash(node.assignee ?? node.id) % 140) / 100;
+  return Math.min(11, 3.4 + Math.log1p(ageHours) * 0.72 + personalVariation);
 }
 
 function arcPath(orbitRadius, startDegrees, endDegrees) {
@@ -209,17 +209,59 @@ const homeTransform = d3.zoomIdentity
   .scale(homeScale);
 svg.call(zoom.transform, homeTransform);
 
-const linkSelection = stage
-  .append("g")
-  .selectAll("line")
-  .data(links)
-  .join("line")
-  .attr("class", (link) => `link ${link.kind === "parent-child" ? "" : link.kind}`);
+const linkLayerSelection = stage.append("g");
+let linkSelection = linkLayerSelection.selectAll("line");
+
+function syncLinks() {
+  linkSelection = linkLayerSelection
+    .selectAll("line")
+    .data(links)
+    .join("line")
+    .attr("class", (link) => `link ${link.kind === "parent-child" ? "" : link.kind}`);
+}
+
+syncLinks();
 
 const nodeLayerSelection = stage.append("g");
 let nodeSelection = nodeLayerSelection.selectAll("g.node");
 
+function crewFilterId(node) {
+  return `crew-tint-${node.id}`;
+}
+
+function syncCrewFilters() {
+  const assigned = nodes.filter(
+    (node) => node.status === "in_progress" && node.assignee,
+  );
+  const filters = svg
+    .select("defs")
+    .selectAll("filter.crew-filter")
+    .data(assigned, (node) => node.id)
+    .join((enter) => {
+      const filter = enter
+        .append("filter")
+        .attr("class", "crew-filter")
+        .attr("color-interpolation-filters", "sRGB");
+      filter.append("feFlood").attr("result", "crew-color");
+      filter
+        .append("feComposite")
+        .attr("in", "crew-color")
+        .attr("in2", "SourceGraphic")
+        .attr("operator", "in")
+        .attr("result", "crew-tint");
+      filter
+        .append("feBlend")
+        .attr("in", "SourceGraphic")
+        .attr("in2", "crew-tint")
+        .attr("mode", "multiply");
+      return filter;
+    })
+    .attr("id", crewFilterId);
+  filters.select("feFlood").attr("flood-color", ownerColor).attr("flood-opacity", 0.82);
+}
+
 function syncNodes() {
+  syncCrewFilters();
   nodeSelection = nodeLayerSelection
     .selectAll("g.node")
     .data(nodes, (node) => node.id)
@@ -230,10 +272,6 @@ function syncNodes() {
         .attr("tabindex", 0)
         .attr("role", "button");
 
-      group
-        .append("circle")
-        .attr("class", "crew-halo")
-        .attr("r", (node) => radius(node) * 1.16);
       group.append("circle").attr("class", "planet-core").attr("r", (node) => radius(node));
       group.append("image").attr("class", "planet-sprite");
       group.append("circle").attr("class", "selection-ring");
@@ -263,12 +301,6 @@ function syncNodes() {
     updateFocus();
   });
 
-  nodeSelection
-    .select(".crew-halo")
-    .attr("r", (node) => radius(node) * 1.16)
-    .attr("fill", ownerColor)
-    .attr("stroke", ownerColor)
-    .attr("opacity", (node) => (node.status === "in_progress" && node.assignee ? 1 : 0));
   nodeSelection.select(".planet-core").attr("r", (node) => radius(node));
   nodeSelection
     .select(".planet-sprite")
@@ -276,66 +308,34 @@ function syncNodes() {
     .attr("x", (node) => -radius(node) * 1.45)
     .attr("y", (node) => -radius(node) * 1.45)
     .attr("width", (node) => radius(node) * 2.9)
-    .attr("height", (node) => radius(node) * 2.9);
+    .attr("height", (node) => radius(node) * 2.9)
+    .attr("filter", (node) =>
+      node.status === "in_progress" && node.assignee
+        ? `url(#${crewFilterId(node)})`
+        : null,
+    );
   nodeSelection.select(".selection-ring").attr("r", (node) => radius(node) * 1.48);
 }
 
 syncNodes();
 
-const activeNodes = nodes.filter((node) => node.status === "in_progress");
-const ownerGroups = [...d3.group(activeNodes.filter((node) => node.assignee), (node) => node.assignee)]
-  .map(([owner, targets]) => ({
-    owner,
-    targets,
-    color: ownerColor(targets[0]),
-    phase: hash(owner) % 5000,
-  }));
-const soloWorkers = ownerGroups.filter((worker) => worker.targets.length === 1);
-const patrolWorkers = ownerGroups.filter((worker) => worker.targets.length > 1);
-const unassignedWorkers = activeNodes.filter((node) => !node.assignee);
-
 const routeLayer = stage.append("g");
-const routeSelection = routeLayer
-  .selectAll("path.patrol-route")
-  .data(patrolWorkers)
-  .join("path")
-  .attr("class", "patrol-route")
-  .attr("stroke", (worker) => worker.color);
-
 const trailLayer = stage.append("g");
-const trailSelection = trailLayer
-  .selectAll("g.patrol-trail-group")
-  .data(patrolWorkers)
-  .join("g")
-  .attr("class", "patrol-trail-group");
-
-trailSelection.each(function drawTrail(worker) {
-  d3.select(this)
-    .selectAll("path")
-    .data([
-      { opacity: 0.08, width: 1.5 },
-      { opacity: 0.32, width: 2.1 },
-      { opacity: 0.82, width: 2.7 },
-    ])
-    .join("path")
-    .attr("class", "patrol-trail")
-    .attr("stroke", worker.color)
-    .attr("stroke-opacity", (layer) => layer.opacity)
-    .attr("stroke-width", (layer) => layer.width);
-});
+const orbitLayer = stage.append("g");
+const stationLayer = stage.append("g");
+const patrolLayer = stage.append("g");
+let patrolWorkers = [];
+let routeSelection = routeLayer.selectAll("path.patrol-route");
+let trailSelection = trailLayer.selectAll("g.patrol-trail-group");
+let orbitSelection = orbitLayer.selectAll("g.orbit");
+let stationSelection = stationLayer.selectAll("g.station-orbit");
+let patrolSelection = patrolLayer.selectAll("g.patrol-worker");
 
 const nodeLayer = nodeSelection.node()?.parentNode;
 if (nodeLayer) {
   stage.node()?.insertBefore(routeLayer.node(), nodeLayer);
   stage.node()?.insertBefore(trailLayer.node(), nodeLayer);
 }
-
-const orbitSelection = stage
-  .append("g")
-  .selectAll("g.orbit")
-  .data(soloWorkers)
-  .join("g")
-  .attr("class", "orbit");
 
 function drawOrbit(worker) {
   const node = worker.targets[0];
@@ -363,16 +363,7 @@ function drawOrbit(worker) {
     .attr("transform", `rotate(180 ${orbitRadius} 0)`);
 }
 
-orbitSelection.each(drawOrbit);
-
-const stationSelection = stage
-  .append("g")
-  .selectAll("g.station-orbit")
-  .data(unassignedWorkers)
-  .join("g")
-  .attr("class", "station-orbit");
-
-stationSelection.each(function drawStation(node) {
+function drawStation(node) {
   const spinner = d3.select(this).append("g");
   if (motionAllowed) {
     spinner
@@ -393,16 +384,9 @@ stationSelection.each(function drawStation(node) {
     .attr("y", -9)
     .attr("width", 18)
     .attr("height", 18);
-});
+}
 
-const patrolSelection = stage
-  .append("g")
-  .selectAll("g.patrol-worker")
-  .data(patrolWorkers)
-  .join("g")
-  .attr("class", "patrol-worker");
-
-patrolSelection.each(function drawPatrolShip(worker) {
+function drawPatrolShip(worker) {
   const body = d3.select(this).append("g").attr("class", "worker-body");
   body
     .append("image")
@@ -412,7 +396,87 @@ patrolSelection.each(function drawPatrolShip(worker) {
     .attr("y", -9)
     .attr("width", 18)
     .attr("height", 18);
-});
+}
+
+function syncWorkers() {
+  const activeNodes = nodes.filter((node) => node.status === "in_progress");
+  const ownerGroups = [
+    ...d3.group(
+      activeNodes.filter((node) => node.assignee),
+      (node) => node.assignee,
+    ),
+  ].map(([owner, targets]) => ({
+    owner,
+    targets,
+    color: ownerColor(targets[0]),
+    phase: hash(owner) % 5000,
+  }));
+  const soloWorkers = ownerGroups.filter((worker) => worker.targets.length === 1);
+  patrolWorkers = ownerGroups.filter((worker) => worker.targets.length > 1);
+  const unassignedWorkers = activeNodes.filter((node) => !node.assignee);
+
+  routeSelection = routeLayer
+    .selectAll("path.patrol-route")
+    .data(patrolWorkers, (worker) => worker.owner)
+    .join("path")
+    .attr("class", "patrol-route")
+    .attr("stroke", (worker) => worker.color);
+
+  trailSelection = trailLayer
+    .selectAll("g.patrol-trail-group")
+    .data(patrolWorkers, (worker) => worker.owner)
+    .join(
+      (enter) => {
+        const groups = enter.append("g").attr("class", "patrol-trail-group");
+        groups.each(function addTrail(worker) {
+          d3.select(this)
+            .selectAll("path")
+            .data([
+              { opacity: 0.08, width: 1.5 },
+              { opacity: 0.32, width: 2.1 },
+              { opacity: 0.82, width: 2.7 },
+            ])
+            .join("path")
+            .attr("class", "patrol-trail")
+            .attr("stroke", worker.color)
+            .attr("stroke-opacity", (layer) => layer.opacity)
+            .attr("stroke-width", (layer) => layer.width);
+        });
+        return groups;
+      },
+      (update) => update,
+      (exit) => exit.remove(),
+    );
+
+  orbitSelection = orbitLayer
+    .selectAll("g.orbit")
+    .data(soloWorkers, (worker) => worker.owner)
+    .join(
+      (enter) => enter.append("g").attr("class", "orbit").each(drawOrbit),
+      (update) => update,
+      (exit) => exit.remove(),
+    );
+
+  stationSelection = stationLayer
+    .selectAll("g.station-orbit")
+    .data(unassignedWorkers, (node) => node.id)
+    .join(
+      (enter) => enter.append("g").attr("class", "station-orbit").each(drawStation),
+      (update) => update,
+      (exit) => exit.remove(),
+    );
+
+  patrolSelection = patrolLayer
+    .selectAll("g.patrol-worker")
+    .data(patrolWorkers, (worker) => worker.owner)
+    .join(
+      (enter) => enter.append("g").attr("class", "patrol-worker").each(drawPatrolShip),
+      (update) => update,
+      (exit) => exit.remove(),
+    );
+}
+
+syncWorkers();
 
 function updateFocus() {
   const related = relationIds();
@@ -515,14 +579,30 @@ addPlanetButton.addEventListener("click", () => {
     status: "open",
     assignee: null,
     createdAt: new Date().toISOString(),
+    stateStartedAt: null,
     degree: 0,
     ageRadius: clusterSpan * 0.95,
     x: centerX + (Math.random() - 0.5) * 80,
     y: centerY + (Math.random() - 0.5) * 80,
   };
   nodes.push(node);
+  const neighbors = nodes.filter(
+    (candidate) => candidate !== node && candidate.cluster === node.cluster,
+  );
+  const dependencyCount = Math.random() < 0.35 ? 0 : Math.random() < 0.82 ? 1 : 2;
+  for (const target of d3.shuffle(neighbors).slice(0, dependencyCount)) {
+    links.push({
+      source: node,
+      target,
+      kind: Math.random() < 0.7 ? "parent-child" : Math.random() < 0.6 ? "related" : "blocks",
+    });
+    node.degree += 1;
+    target.degree += 1;
+  }
+  syncLinks();
   syncNodes();
   simulation.nodes(nodes);
+  simulation.force("link").links(links);
   simulation.alpha(0.7).restart();
   updateSummary();
 });
@@ -531,44 +611,57 @@ addCrewmateButton.addEventListener("click", () => {
   const candidates = nodes.filter((node) => node.status === "open" && !node.assignee);
   if (candidates.length === 0) return;
   playfulCrewCount += 1;
-  const node = candidates[hash(`crew-${playfulCrewCount}`) % candidates.length];
-  node.status = "in_progress";
-  node.assignee = `Guest ${playfulCrewCount}`;
-  syncNodes();
+  const owner = `Guest ${playfulCrewCount}`;
+  const targets = [candidates[Math.floor(Math.random() * candidates.length)]];
+  const targetCount = Math.random() < 0.72 ? 1 : 2 + Math.floor(Math.random() * 2);
 
-  const worker = {
-    owner: node.assignee,
-    targets: [node],
-    color: ownerColor(node),
-    phase: hash(node.assignee) % 5000,
-  };
-  stage
-    .append("g")
-    .datum(worker)
-    .attr("class", "orbit playful-orbit")
-    .each(drawOrbit);
-  simulation.on("tick.playful-orbits", () => {
-    stage
-      .selectAll("g.playful-orbit")
-      .attr(
-        "transform",
-        (playfulWorker) =>
-          `translate(${playfulWorker.targets[0].x} ${playfulWorker.targets[0].y})`,
-      );
-  });
+  while (targets.length < targetCount) {
+    const remaining = candidates.filter((candidate) => !targets.includes(candidate));
+    if (remaining.length === 0) break;
+    const current = targets.at(-1);
+    const connected = remaining.filter((candidate) =>
+      links.some((link) => {
+        const source = typeof link.source === "object" ? link.source.id : link.source;
+        const target = typeof link.target === "object" ? link.target.id : link.target;
+        return (
+          (source === current.id && target === candidate.id) ||
+          (target === current.id && source === candidate.id)
+        );
+      }),
+    );
+    const pool = connected.length > 0 && Math.random() < 0.82 ? connected : remaining;
+    targets.push(pool[Math.floor(Math.random() * pool.length)]);
+  }
+
+  const stateStartedAt = new Date(Date.now() - (1 + Math.random() * 240) * 3_600_000).toISOString();
+  for (const node of targets) {
+    node.status = "in_progress";
+    node.assignee = owner;
+    node.stateStartedAt = stateStartedAt;
+  }
+  syncNodes();
+  syncWorkers();
+  simulation.alpha(0.25).restart();
+  orbitSelection.attr(
+    "transform",
+    (worker) => `translate(${worker.targets[0].x} ${worker.targets[0].y})`,
+  );
+  routeSelection.attr("d", (worker) => patrolCurve(patrolWaypoints(worker)));
   updateSummary();
 });
 
 if (motionAllowed) {
-  const routeNodes = routeSelection.nodes();
-  const trailNodes = trailSelection.nodes();
   const patrol = (now) => {
     patrolSelection.each(function movePatrol(worker, index) {
+      const routeNodes = routeSelection.nodes();
+      const trailNodes = trailSelection.nodes();
       const route = routeNodes[index];
+      if (!route) return;
       const routeLength = route.getTotalLength();
       if (!Number.isFinite(routeLength) || routeLength <= 0) return;
 
-      const cycleDuration = 3600 * worker.targets.length;
+      const cycleDuration =
+        orbitSeconds(worker.targets[0]) * 1000 * Math.max(1, worker.targets.length * 0.72);
       const progress = ((now + worker.phase) % cycleDuration) / cycleDuration;
       const distance = progress * routeLength;
       const point = route.getPointAtLength(distance);

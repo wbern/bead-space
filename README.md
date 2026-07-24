@@ -3,7 +3,8 @@
 An interactive D3 force graph rendered as a tiny work universe. Tasks become
 planets, dependencies become flight paths, and active owners become orbiting or
 patrolling ships. Independent work streams form separate constellations rather
-than being forced into one connected component.
+than being forced into one connected component. A fresh fictional universe is
+generated on every page load.
 
 **Live demo:** <https://pages.bernting.se/bead-space/>
 
@@ -32,7 +33,8 @@ planet to isolate its neighborhood, and use **Reset view** to return home.
 - A ship patrolling several planets represents an owner spread across active
   tasks. Its curved route avoids planet centers and its fading trail follows the
   ship's actual recent path.
-- Active planets carry a subtle tint matching their crewmate.
+- Active planets are tinted to match their crewmate.
+- Older active assignments orbit more slowly than newly started work.
 - A slow station orbit represents active but unassigned work.
 - **+ Planet** and **+ Crewmate** add temporary fictional objects in the browser
   for quick experimentation.

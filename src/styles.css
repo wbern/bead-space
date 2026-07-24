@@ -160,13 +160,6 @@ main {
   stroke-width: 1.4px;
 }
 
-.crew-halo {
-  fill-opacity: 0.12;
-  stroke-width: 1.4px;
-  stroke-opacity: 0.48;
-  pointer-events: none;
-}
-
 .planet-sprite,
 .ship,
 .station {
