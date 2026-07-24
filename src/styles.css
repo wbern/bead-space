@@ -194,6 +194,14 @@ main {
   pointer-events: none;
 }
 
+.patrol-trail {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+  filter: url("#ship-glow");
+}
+
 .station {
   filter: drop-shadow(0 0 4px rgb(159 210 255 / 58%));
 }
@@ -253,11 +261,17 @@ main {
   .topbar {
     min-height: 60px;
     padding: 9px 12px;
+    justify-content: space-between;
   }
 
   .sample-pill,
   #summary {
     display: none;
+  }
+
+  #reset {
+    flex-shrink: 0;
+    margin-left: 0;
   }
 
   main {

@@ -13,6 +13,12 @@ const shipSprites = ["ship_A.png", "ship_C.png", "ship_F.png", "ship_J.png"];
 const stationSprites = ["station_A.png", "station_C.png"];
 const ownerPalette = ["#4ec9ff", "#ff8bc8", "#78e6a2", "#ffc86b", "#b69cff"];
 const motionAllowed = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const clusterAnchors = {
+  flight: [0.35, 0.38],
+  systems: [0.72, 0.28],
+  missions: [0.72, 0.72],
+  audio: [0.24, 0.76],
+};
 
 const nodes = sampleNodes.map((node) => ({ ...node }));
 const links = sampleLinks.map((link) => ({ ...link }));
@@ -29,6 +35,8 @@ const stage = svg.append("g");
 const tooltip = document.querySelector("#tip");
 const summary = document.querySelector("#summary");
 const resetButton = document.querySelector("#reset");
+const width = window.innerWidth;
+const height = window.innerHeight - (width <= 560 ? 60 : 66);
 
 if (!(tooltip instanceof HTMLElement)) throw new Error("Tooltip element is missing");
 if (!(summary instanceof HTMLElement)) throw new Error("Summary element is missing");
@@ -103,6 +111,54 @@ function appendFadingTail(group, color, orbitRadius = null) {
   }
 }
 
+function clusterCenter(node, width, height) {
+  const [x, y] = clusterAnchors[node.cluster] ?? [0.5, 0.5];
+  return [width * x, height * y];
+}
+
+function clusterRadialForce(width, height, strength = 0.22) {
+  let forceNodes = [];
+
+  function force(alpha) {
+    for (const node of forceNodes) {
+      const [centerX, centerY] = clusterCenter(node, width, height);
+      const deltaX = node.x - centerX || 0.01;
+      const deltaY = node.y - centerY || 0.01;
+      const distance = Math.hypot(deltaX, deltaY);
+      const pull = ((node.ageRadius - distance) * strength * alpha) / distance;
+      node.vx += deltaX * pull;
+      node.vy += deltaY * pull;
+    }
+  }
+
+  force.initialize = (initializedNodes) => {
+    forceNodes = initializedNodes;
+  };
+  return force;
+}
+
+const patrolCurve = d3.line().curve(d3.curveCatmullRomClosed.alpha(0.65));
+const trailCurve = d3.line().curve(d3.curveCatmullRom.alpha(0.6));
+
+function patrolWaypoints(worker) {
+  return worker.targets.map((node) => {
+    const angle = ((hash(`${worker.owner}:${node.id}`) % 360) * Math.PI) / 180;
+    const clearance = radius(node) + 19;
+    return [node.x + Math.cos(angle) * clearance, node.y + Math.sin(angle) * clearance];
+  });
+}
+
+function trailSegments(points) {
+  if (points.length < 2) return [[], [], []];
+  const firstCut = Math.max(1, Math.floor(points.length * 0.45));
+  const secondCut = Math.max(firstCut + 1, Math.floor(points.length * 0.74));
+  return [
+    points.slice(0, firstCut + 1),
+    points.slice(firstCut, secondCut + 1),
+    points.slice(secondCut),
+  ];
+}
+
 function relationIds() {
   const related = new Set();
   if (!selectedId) return related;
@@ -142,6 +198,11 @@ const zoom = d3
   .scaleExtent([0.3, 5])
   .on("zoom", (event) => stage.attr("transform", event.transform));
 svg.call(zoom);
+const homeScale = width <= 560 ? 0.76 : 1;
+const homeTransform = d3.zoomIdentity
+  .translate((width * (1 - homeScale)) / 2, (height * (1 - homeScale)) / 2)
+  .scale(homeScale);
+svg.call(zoom.transform, homeTransform);
 
 const linkSelection = stage
   .append("g")
@@ -205,13 +266,41 @@ const soloWorkers = ownerGroups.filter((worker) => worker.targets.length === 1);
 const patrolWorkers = ownerGroups.filter((worker) => worker.targets.length > 1);
 const unassignedWorkers = activeNodes.filter((node) => !node.assignee);
 
-const routeSelection = stage
-  .append("g")
+const routeLayer = stage.append("g");
+const routeSelection = routeLayer
   .selectAll("path.patrol-route")
   .data(patrolWorkers)
   .join("path")
   .attr("class", "patrol-route")
   .attr("stroke", (worker) => worker.color);
+
+const trailLayer = stage.append("g");
+const trailSelection = trailLayer
+  .selectAll("g.patrol-trail-group")
+  .data(patrolWorkers)
+  .join("g")
+  .attr("class", "patrol-trail-group");
+
+trailSelection.each(function drawTrail(worker) {
+  d3.select(this)
+    .selectAll("path")
+    .data([
+      { opacity: 0.08, width: 1.5 },
+      { opacity: 0.32, width: 2.1 },
+      { opacity: 0.82, width: 2.7 },
+    ])
+    .join("path")
+    .attr("class", "patrol-trail")
+    .attr("stroke", worker.color)
+    .attr("stroke-opacity", (layer) => layer.opacity)
+    .attr("stroke-width", (layer) => layer.width);
+});
+
+const nodeLayer = nodeSelection.node()?.parentNode;
+if (nodeLayer) {
+  stage.node()?.insertBefore(routeLayer.node(), nodeLayer);
+  stage.node()?.insertBefore(trailLayer.node(), nodeLayer);
+}
 
 const orbitSelection = stage
   .append("g")
@@ -285,7 +374,6 @@ const patrolSelection = stage
 
 patrolSelection.each(function drawPatrolShip(worker) {
   const body = d3.select(this).append("g").attr("class", "worker-body");
-  appendFadingTail(body, worker.color);
   body
     .append("image")
     .attr("class", "ship")
@@ -312,25 +400,33 @@ function reset() {
   selectedId = null;
   tooltip.hidden = true;
   updateFocus();
-  svg.transition().duration(motionAllowed ? 450 : 0).call(zoom.transform, d3.zoomIdentity);
+  svg.transition().duration(motionAllowed ? 450 : 0).call(zoom.transform, homeTransform);
 }
 
 svg.on("click", reset);
 resetButton.addEventListener("click", reset);
 
-const width = window.innerWidth;
-const height = window.innerHeight - 66;
 const timestamps = nodes.map((node) => Date.parse(node.createdAt));
 const oldest = Math.min(...timestamps);
 const newest = Math.max(...timestamps);
-const radialSpan = Math.min(width, height) * 0.44;
+const clusterSpan = Math.min(width, height) * (width < 600 ? 0.2 : 0.15);
+const clusterDates = d3.rollup(
+  nodes,
+  (members) => d3.extent(members, (node) => Date.parse(node.createdAt)),
+  (node) => node.cluster,
+);
 
 for (const node of nodes) {
-  const ageRatio = newest === oldest ? 0.5 : (Date.parse(node.createdAt) - oldest) / (newest - oldest);
-  node.ageRadius = 70 + ageRatio * radialSpan;
+  const [clusterOldest, clusterNewest] = clusterDates.get(node.cluster) ?? [oldest, newest];
+  const ageRatio =
+    clusterNewest === clusterOldest
+      ? 0.5
+      : (Date.parse(node.createdAt) - clusterOldest) / (clusterNewest - clusterOldest);
+  node.ageRadius = 34 + ageRatio * clusterSpan;
   const angle = ((hash(node.id) % 360) * Math.PI) / 180;
-  node.x = width / 2 + Math.cos(angle) * node.ageRadius;
-  node.y = height / 2 + Math.sin(angle) * node.ageRadius;
+  const [centerX, centerY] = clusterCenter(node, width, height);
+  node.x = centerX + Math.cos(angle) * node.ageRadius;
+  node.y = centerY + Math.sin(angle) * node.ageRadius;
 }
 
 const simulation = d3
@@ -344,9 +440,9 @@ const simulation = d3
       .distance((link) => (link.kind === "parent-child" ? 72 : 112))
       .strength((link) => (link.kind === "parent-child" ? 0.76 : 0.34)),
   )
-  .force("charge", d3.forceManyBody().strength(-128))
+  .force("charge", d3.forceManyBody().strength(-112))
   .force("collide", d3.forceCollide().radius((node) => radius(node) + 5).iterations(2))
-  .force("age", d3.forceRadial((node) => node.ageRadius, width / 2, height / 2).strength(0.25))
+  .force("cluster-age", clusterRadialForce(width, height))
   .on("tick", () => {
     linkSelection
       .attr("x1", (link) => link.source.x)
@@ -359,36 +455,48 @@ const simulation = d3
       (worker) => `translate(${worker.targets[0].x} ${worker.targets[0].y})`,
     );
     stationSelection.attr("transform", (node) => `translate(${node.x} ${node.y})`);
-    routeSelection.attr("d", (worker) =>
-      d3
-        .line()
-        .curve(d3.curveCatmullRomClosed.alpha(0.5))(worker.targets.map((node) => [node.x, node.y])),
-    );
+    routeSelection.attr("d", (worker) => patrolCurve(patrolWaypoints(worker)));
+    if (!motionAllowed) {
+      patrolSelection.attr("transform", (worker) => {
+        const [x, y] = patrolWaypoints(worker)[0];
+        return `translate(${x} ${y})`;
+      });
+    }
   });
 
 if (motionAllowed) {
+  const routeNodes = routeSelection.nodes();
+  const trailNodes = trailSelection.nodes();
   const patrol = (now) => {
-    patrolSelection.each(function movePatrol(worker) {
-      const segmentDuration = 3400;
-      const cycle = ((now + worker.phase) % (segmentDuration * worker.targets.length)) / segmentDuration;
-      const index = Math.floor(cycle) % worker.targets.length;
-      const progress = cycle - Math.floor(cycle);
-      const from = worker.targets[index];
-      const to = worker.targets[(index + 1) % worker.targets.length];
-      const deltaX = to.x - from.x;
-      const deltaY = to.y - from.y;
-      const distance = Math.hypot(deltaX, deltaY) || 1;
-      const normalX = -deltaY / distance;
-      const normalY = deltaX / distance;
-      const curve = Math.min(60, distance * 0.2) * (index % 2 ? -1 : 1);
-      const bend = Math.sin(progress * Math.PI) * curve;
-      const x = from.x + deltaX * progress + normalX * bend;
-      const y = from.y + deltaY * progress + normalY * bend;
-      const velocityX = deltaX + normalX * Math.cos(progress * Math.PI) * Math.PI * curve;
-      const velocityY = deltaY + normalY * Math.cos(progress * Math.PI) * Math.PI * curve;
-      const direction = (Math.atan2(velocityY, velocityX) * 180) / Math.PI + 90;
+    patrolSelection.each(function movePatrol(worker, index) {
+      const route = routeNodes[index];
+      const routeLength = route.getTotalLength();
+      if (!Number.isFinite(routeLength) || routeLength <= 0) return;
+
+      const cycleDuration = 3600 * worker.targets.length;
+      const progress = ((now + worker.phase) % cycleDuration) / cycleDuration;
+      const distance = progress * routeLength;
+      const point = route.getPointAtLength(distance);
+      const nextPoint = route.getPointAtLength((distance + 2) % routeLength);
+      const direction =
+        (Math.atan2(nextPoint.y - point.y, nextPoint.x - point.x) * 180) / Math.PI + 90;
+
+      worker.trail ??= [];
+      const previous = worker.trail.at(-1);
+      if (!previous || Math.hypot(point.x - previous[0], point.y - previous[1]) >= 1.8) {
+        worker.trail.push([point.x, point.y]);
+        if (worker.trail.length > 32) worker.trail.shift();
+      }
+
+      d3.select(trailNodes[index])
+        .selectAll("path")
+        .attr("d", (_, layerIndex) => {
+          const segment = trailSegments(worker.trail)[layerIndex];
+          return segment.length > 1 ? trailCurve(segment) : null;
+        });
+
       d3.select(this)
-        .attr("transform", `translate(${x} ${y})`)
+        .attr("transform", `translate(${point.x} ${point.y})`)
         .select(".worker-body")
         .attr("transform", `rotate(${direction})`);
     });
@@ -416,4 +524,5 @@ nodeSelection.call(
     }),
 );
 
-summary.textContent = `${nodes.length} fictional tasks · ${activeNodes.length} active · ${patrolWorkers.length} patrol ship${patrolWorkers.length === 1 ? "" : "s"} · ${links.length} links`;
+const clusterCount = new Set(nodes.map((node) => node.cluster)).size;
+summary.textContent = `${nodes.length} fictional tasks · ${clusterCount} constellations · ${activeNodes.length} active · ${patrolWorkers.length} patrol ship${patrolWorkers.length === 1 ? "" : "s"} · ${links.length} links`;
