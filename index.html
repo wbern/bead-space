@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="An interactive D3 force graph rendered as a tiny work universe."
+    />
+    <title>Bead Space</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <h1>Bead Space</h1>
+        <span class="sample-pill">fictional sample data</span>
+      </div>
+      <p id="summary" aria-live="polite">Loading universe…</p>
+      <div class="legend" aria-label="Graph legend">
+        <span>center = older</span>
+        <span>outer = newer</span>
+        <span>ships = active work</span>
+        <span>dashed = cross-link</span>
+      </div>
+      <button id="reset" type="button">Reset view</button>
+    </header>
+
+    <main>
+      <svg
+        id="map"
+        role="img"
+        aria-label="Interactive force graph of fictional project tasks"
+      >
+        <defs>
+          <filter id="glow">
+            <feGaussianBlur stdDeviation="3" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+          <filter id="ship-glow">
+            <feGaussianBlur stdDeviation="2.2" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        </defs>
+      </svg>
+      <aside id="tip" class="tooltip" hidden></aside>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
