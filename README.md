@@ -32,9 +32,10 @@ camera. Use the follow indicator or **Reset view** to return home.
 - Purple dashed lines represent cross-links.
 - A ship orbiting one planet represents an owner with one active task.
 - A ship patrolling several planets represents an owner spread across active
-  tasks. It circles and briefly dwells at each assignment before flying onward.
-  A long fading trail follows its actual recent path; the full route guide is
-  intentionally faint.
+  tasks. It completes one continuous orbit at each assignment before peeling
+  smoothly toward the next, routing around intervening planets. A long fading
+  trail follows its actual recent path; the full route guide is intentionally
+  faint.
 - Active planets are tinted to match their crewmate.
 - Older active assignments orbit more slowly than newly started work.
 - A slow station orbit represents active but unassigned work.

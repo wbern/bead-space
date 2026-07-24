@@ -167,25 +167,208 @@ function clusterRadialForce(width, height, strength = 0.22) {
   return force;
 }
 
-const patrolCurve = d3.line().curve(d3.curveCatmullRomClosed.alpha(0.65));
 const trailCurve = d3.line().curve(d3.curveCatmullRom.alpha(0.6));
 
 function patrolWaypoints(worker) {
   return worker.targets.map((node) => {
     const angle = ((hash(`${worker.owner}:${node.id}`) % 360) * Math.PI) / 180;
-    const clearance = radius(node) + 19;
+    const clearance = radius(node) + 27;
     return [node.x + Math.cos(angle) * clearance, node.y + Math.sin(angle) * clearance];
   });
 }
 
-function patrolPose(worker, now) {
+function cubicPoint(segment, progress) {
+  const [from, controlOne, controlTwo, to] = segment;
+  const inverse = 1 - progress;
+  return [
+    inverse ** 3 * from[0] +
+      3 * inverse ** 2 * progress * controlOne[0] +
+      3 * inverse * progress ** 2 * controlTwo[0] +
+      progress ** 3 * to[0],
+    inverse ** 3 * from[1] +
+      3 * inverse ** 2 * progress * controlOne[1] +
+      3 * inverse * progress ** 2 * controlTwo[1] +
+      progress ** 3 * to[1],
+  ];
+}
+
+function cubicVelocity(segment, progress) {
+  const [from, controlOne, controlTwo, to] = segment;
+  const inverse = 1 - progress;
+  return [
+    3 * inverse ** 2 * (controlOne[0] - from[0]) +
+      6 * inverse * progress * (controlTwo[0] - controlOne[0]) +
+      3 * progress ** 2 * (to[0] - controlTwo[0]),
+    3 * inverse ** 2 * (controlOne[1] - from[1]) +
+      6 * inverse * progress * (controlTwo[1] - controlOne[1]) +
+      3 * progress ** 2 * (to[1] - controlTwo[1]),
+  ];
+}
+
+function routeClearance(segments) {
+  let minimum = Number.POSITIVE_INFINITY;
+  for (const segment of segments) {
+    const controlLength = d3.sum(
+      d3.pairs(segment),
+      ([from, to]) => Math.hypot(to[0] - from[0], to[1] - from[1]),
+    );
+    const steps = Math.min(120, Math.max(20, Math.ceil(controlLength / 9)));
+    for (let step = 0; step <= steps; step += 1) {
+      const [x, y] = cubicPoint(segment, step / steps);
+      for (const node of nodes) {
+        minimum = Math.min(minimum, Math.hypot(x - node.x, y - node.y) - radius(node) - 20);
+      }
+    }
+  }
+  return minimum;
+}
+
+function smoothRoute(points, startTangent, endTangent) {
+  const tangents = points.map((point, index) => {
+    if (index === 0) return startTangent;
+    if (index === points.length - 1) return endTangent;
+    const previous = points[index - 1];
+    const next = points[index + 1];
+    const distance = Math.hypot(next[0] - previous[0], next[1] - previous[1]) || 1;
+    return [(next[0] - previous[0]) / distance, (next[1] - previous[1]) / distance];
+  });
+  return d3.pairs(points).map(([from, to], index) => {
+    const distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
+    const handle = Math.min(88, Math.max(20, distance * 0.28));
+    return [
+      from,
+      [
+        from[0] + tangents[index][0] * handle,
+        from[1] + tangents[index][1] * handle,
+      ],
+      [
+        to[0] - tangents[index + 1][0] * handle,
+        to[1] - tangents[index + 1][1] * handle,
+      ],
+      to,
+    ];
+  });
+}
+
+function flightCurve(worker, index, waypoints = patrolWaypoints(worker)) {
+  const node = worker.targets[index];
+  const nextNode = worker.targets[(index + 1) % worker.targets.length];
+  const from = waypoints[index];
+  const to = waypoints[(index + 1) % waypoints.length];
+  const fromAngle = Math.atan2(from[1] - node.y, from[0] - node.x);
+  const toAngle = Math.atan2(to[1] - nextNode.y, to[0] - nextNode.x);
+  const tangentFrom = [-Math.sin(fromAngle), Math.cos(fromAngle)];
+  const tangentTo = [-Math.sin(toAngle), Math.cos(toAngle)];
+  const deltaX = to[0] - from[0];
+  const deltaY = to[1] - from[1];
+  const distance = Math.hypot(deltaX, deltaY) || 1;
+  const line = [deltaX / distance, deltaY / distance];
+  const normal = [-line[1], line[0]];
+  const handle = Math.min(82, Math.max(22, distance * 0.15));
+  const preferredSign = hash(`${worker.owner}:${node.id}:route`) % 2 ? 1 : -1;
+  const offsets = [
+    0, 90, -90, 180, -180, 300, -300, 450, -450, 650, -650, 900, -900,
+  ].map((offset) => offset * preferredSign);
+  let best = null;
+
+  for (const offset of offsets) {
+    let segments;
+    if (offset === 0) {
+      segments = [
+        [
+          from,
+          [from[0] + tangentFrom[0] * handle, from[1] + tangentFrom[1] * handle],
+          [to[0] - tangentTo[0] * handle, to[1] - tangentTo[1] * handle],
+          to,
+        ],
+      ];
+    } else {
+      const middle = [
+        (from[0] + to[0]) / 2 + normal[0] * offset,
+        (from[1] + to[1]) / 2 + normal[1] * offset,
+      ];
+      const middleHandle = Math.min(70, handle * 0.72);
+      segments = [
+        [
+          from,
+          [from[0] + tangentFrom[0] * handle, from[1] + tangentFrom[1] * handle],
+          [middle[0] - line[0] * middleHandle, middle[1] - line[1] * middleHandle],
+          middle,
+        ],
+        [
+          middle,
+          [middle[0] + line[0] * middleHandle, middle[1] + line[1] * middleHandle],
+          [to[0] - tangentTo[0] * handle, to[1] - tangentTo[1] * handle],
+          to,
+        ],
+      ];
+    }
+    const clearance = routeClearance(segments);
+    if (!best || clearance > best.clearance) best = { segments, clearance };
+    if (clearance >= 0) return segments;
+  }
+
+  const bounds = {
+    left: d3.min(nodes, (candidate) => candidate.x - radius(candidate)) - 90,
+    right: d3.max(nodes, (candidate) => candidate.x + radius(candidate)) + 90,
+    top: d3.min(nodes, (candidate) => candidate.y - radius(candidate)) - 90,
+    bottom: d3.max(nodes, (candidate) => candidate.y + radius(candidate)) + 90,
+  };
+  const perimeterRoutes = [
+    [from, [from[0], bounds.top], [to[0], bounds.top], to],
+    [from, [from[0], bounds.bottom], [to[0], bounds.bottom], to],
+    [from, [bounds.left, from[1]], [bounds.left, to[1]], to],
+    [from, [bounds.right, from[1]], [bounds.right, to[1]], to],
+  ];
+  for (const points of perimeterRoutes) {
+    const segments = smoothRoute(points, tangentFrom, tangentTo);
+    const clearance = routeClearance(segments);
+    if (!best || clearance > best.clearance) best = { segments, clearance };
+    if (clearance >= 0) return segments;
+  }
+  return best.segments;
+}
+
+function patrolGeometry(worker) {
+  const signature = worker.targets
+    .map((node) => `${Math.round(node.x / 8)},${Math.round(node.y / 8)},${radius(node)}`)
+    .join("|");
+  if (worker.geometry?.locked) return worker.geometry;
+  if (worker.geometry?.signature === signature) {
+    if (simulation.alpha() < 0.06) worker.geometry.locked = true;
+    return worker.geometry;
+  }
+  const now = performance.now();
+  if (worker.geometry && now - worker.geometry.computedAt < 1200) return worker.geometry;
   const waypoints = patrolWaypoints(worker);
+  const curves = worker.targets.map((_, index) => flightCurve(worker, index, waypoints));
+  worker.geometry = {
+    signature,
+    waypoints,
+    curves,
+    computedAt: now,
+    locked: simulation.alpha() < 0.06,
+  };
+  return worker.geometry;
+}
+
+function patrolRoutePath(worker) {
+  return patrolGeometry(worker)
+    .curves.flat()
+    .map(
+      ([from, controlOne, controlTwo, to]) =>
+        `M ${from[0]} ${from[1]} C ${controlOne[0]} ${controlOne[1]} ${controlTwo[0]} ${controlTwo[1]} ${to[0]} ${to[1]}`,
+    )
+    .join(" ");
+}
+
+function patrolPose(worker, now) {
+  const { waypoints, curves } = patrolGeometry(worker);
   const legs = worker.targets.map((node, index) => {
     const from = waypoints[index];
     const to = waypoints[(index + 1) % waypoints.length];
     const distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
     const orbitDuration = orbitSeconds(node) * 1000;
-    const dwellDuration = 1400 + (hash(`${worker.owner}:${node.id}:dwell`) % 1600);
     const flightDuration = Math.max(
       1800,
       distance * (12 + orbitSeconds(node) * 1.15),
@@ -194,10 +377,10 @@ function patrolPose(worker, now) {
       node,
       from,
       to,
+      curve: curves[index],
       orbitDuration,
-      dwellDuration,
       flightDuration,
-      duration: orbitDuration + dwellDuration + flightDuration,
+      duration: orbitDuration + flightDuration,
     };
   });
   const cycleDuration = d3.sum(legs, (leg) => leg.duration);
@@ -213,7 +396,7 @@ function patrolPose(worker, now) {
     leg.from[1] - leg.node.y,
     leg.from[0] - leg.node.x,
   );
-  const orbitRadius = radius(leg.node) + 19;
+  const orbitRadius = radius(leg.node) + 27;
   if (elapsed <= leg.orbitDuration) {
     const progress = elapsed / leg.orbitDuration;
     const angle = centerAngle + progress * Math.PI * 2;
@@ -224,36 +407,18 @@ function patrolPose(worker, now) {
     };
   }
 
-  elapsed -= leg.orbitDuration;
-  if (elapsed <= leg.dwellDuration) {
-    return {
-      x: leg.from[0],
-      y: leg.from[1],
-      direction: (centerAngle * 180) / Math.PI + 180,
-    };
-  }
-
-  const progress = Math.min(1, (elapsed - leg.dwellDuration) / leg.flightDuration);
-  const deltaX = leg.to[0] - leg.from[0];
-  const deltaY = leg.to[1] - leg.from[1];
-  const distance = Math.hypot(deltaX, deltaY) || 1;
-  const bendDirection = hash(`${worker.owner}:${leg.node.id}:bend`) % 2 ? 1 : -1;
-  const bend = Math.min(92, distance * 0.17) * bendDirection;
-  const controlX = (leg.from[0] + leg.to[0]) / 2 - (deltaY / distance) * bend;
-  const controlY = (leg.from[1] + leg.to[1]) / 2 + (deltaX / distance) * bend;
-  const inverse = 1 - progress;
-  const x =
-    inverse * inverse * leg.from[0] +
-    2 * inverse * progress * controlX +
-    progress * progress * leg.to[0];
-  const y =
-    inverse * inverse * leg.from[1] +
-    2 * inverse * progress * controlY +
-    progress * progress * leg.to[1];
-  const velocityX =
-    2 * inverse * (controlX - leg.from[0]) + 2 * progress * (leg.to[0] - controlX);
-  const velocityY =
-    2 * inverse * (controlY - leg.from[1]) + 2 * progress * (leg.to[1] - controlY);
+  const flightProgress = Math.min(
+    1,
+    (elapsed - leg.orbitDuration) / leg.flightDuration,
+  );
+  const scaledProgress = flightProgress * leg.curve.length;
+  const segmentIndex = Math.min(leg.curve.length - 1, Math.floor(scaledProgress));
+  const segmentProgress = Math.min(1, scaledProgress - segmentIndex);
+  const [x, y] = cubicPoint(leg.curve[segmentIndex], segmentProgress);
+  const [velocityX, velocityY] = cubicVelocity(
+    leg.curve[segmentIndex],
+    segmentProgress,
+  );
   return {
     x,
     y,
@@ -558,6 +723,7 @@ function syncWorkers() {
     .data(patrolWorkers, (worker) => worker.owner)
     .join("path")
     .attr("class", "patrol-route")
+    .attr("data-owner", (worker) => worker.owner)
     .attr("stroke", (worker) => worker.color);
 
   trailSelection = trailLayer
@@ -688,7 +854,7 @@ const simulation = d3
       .strength((link) => (link.kind === "parent-child" ? 0.76 : 0.34)),
   )
   .force("charge", d3.forceManyBody().strength(-112))
-  .force("collide", d3.forceCollide().radius((node) => radius(node) + 5).iterations(2))
+  .force("collide", d3.forceCollide().radius((node) => radius(node) + 22).iterations(2))
   .force("cluster-age", clusterRadialForce(width, height))
   .on("tick", () => {
     linkSelection
@@ -702,7 +868,7 @@ const simulation = d3
       (worker) => `translate(${worker.targets[0].x} ${worker.targets[0].y})`,
     );
     stationSelection.attr("transform", (node) => `translate(${node.x} ${node.y})`);
-    routeSelection.attr("d", (worker) => patrolCurve(patrolWaypoints(worker)));
+    routeSelection.attr("d", patrolRoutePath);
     if (!motionAllowed) {
       patrolSelection.attr("transform", (worker) => {
         const [x, y] = patrolWaypoints(worker)[0];
@@ -785,17 +951,17 @@ addCrewmateButton.addEventListener("click", () => {
   }
   syncNodes();
   syncWorkers();
-  simulation.alpha(0.25).restart();
   orbitSelection.attr(
     "transform",
     (worker) => `translate(${worker.targets[0].x} ${worker.targets[0].y})`,
   );
-  routeSelection.attr("d", (worker) => patrolCurve(patrolWaypoints(worker)));
+  routeSelection.attr("d", patrolRoutePath);
   updateSummary();
 });
 
 if (motionAllowed) {
   const animateShips = (now) => {
+    routeSelection.attr("d", patrolRoutePath);
     orbitSelection.each(function moveOrbit(worker) {
       const node = worker.targets[0];
       const duration = orbitSeconds(node) * 1000;
@@ -818,7 +984,7 @@ if (motionAllowed) {
       const previous = worker.trail.at(-1);
       if (!previous || Math.hypot(pose.x - previous[0], pose.y - previous[1]) >= 1.5) {
         worker.trail.push([pose.x, pose.y]);
-        if (worker.trail.length > 150) worker.trail.shift();
+        if (worker.trail.length > 230) worker.trail.shift();
       }
 
       d3.select(trailSelection.nodes()[index])

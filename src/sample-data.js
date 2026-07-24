@@ -134,7 +134,7 @@ export function generateUniverse(random = Math.random, now = Date.now()) {
   }
 
   // A little active but unassigned work produces the slow stations.
-  for (const node of available.slice(0, Math.floor(random() * 3))) {
+  for (const node of available.slice(0, 1 + Math.floor(random() * 2))) {
     node.status = "in_progress";
     node.stateStartedAt = new Date(now - (12 + random() * 300) * HOUR).toISOString();
   }
