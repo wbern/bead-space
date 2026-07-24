@@ -21,7 +21,8 @@ pnpm dev
 ```
 
 Open the URL printed by Vite. Drag planets, pan or zoom the universe, select a
-planet to isolate its neighborhood, and use **Reset view** to return home.
+planet to isolate its neighborhood, or click a ship to follow it with the
+camera. Use the follow indicator or **Reset view** to return home.
 
 ## Visual language
 
@@ -31,8 +32,9 @@ planet to isolate its neighborhood, and use **Reset view** to return home.
 - Purple dashed lines represent cross-links.
 - A ship orbiting one planet represents an owner with one active task.
 - A ship patrolling several planets represents an owner spread across active
-  tasks. Its curved route avoids planet centers and its fading trail follows the
-  ship's actual recent path.
+  tasks. It circles and briefly dwells at each assignment before flying onward.
+  A long fading trail follows its actual recent path; the full route guide is
+  intentionally faint.
 - Active planets are tinted to match their crewmate.
 - Older active assignments orbit more slowly than newly started work.
 - A slow station orbit represents active but unassigned work.

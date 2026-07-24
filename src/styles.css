@@ -112,17 +112,9 @@ main {
   display: block;
   cursor: grab;
   background:
-    radial-gradient(circle at 14% 22%, rgb(65 155 205 / 26%) 0 1px, transparent 2px),
-    radial-gradient(circle at 72% 14%, rgb(229 245 255 / 36%) 0 1px, transparent 2px),
-    radial-gradient(circle at 83% 78%, rgb(118 186 255 / 22%) 0 1px, transparent 2px),
-    radial-gradient(circle at 42% 69%, rgb(224 239 255 / 18%) 0 1px, transparent 2px),
-    radial-gradient(ellipse at 50% 45%, #19283b 0%, #0b1321 52%, #080d16 100%);
-  background-size:
-    47px 47px,
-    71px 71px,
-    97px 97px,
-    131px 131px,
-    100% 100%;
+    radial-gradient(ellipse at 18% 28%, rgb(39 91 132 / 30%), transparent 38%),
+    radial-gradient(ellipse at 76% 72%, rgb(67 42 111 / 20%), transparent 42%),
+    linear-gradient(145deg, #07101c, #111b2d 48%, #080d17);
 }
 
 #map:active {
@@ -148,6 +140,7 @@ main {
 .node {
   cursor: grab;
   transition: opacity 180ms ease;
+  filter: drop-shadow(0 0 6px rgb(111 188 255 / 28%));
 }
 
 .node:active {
@@ -164,10 +157,6 @@ main {
 .ship,
 .station {
   pointer-events: none;
-}
-
-.planet-sprite {
-  filter: saturate(0.8) drop-shadow(0 0 6px rgb(111 188 255 / 28%));
 }
 
 .selection-ring {
@@ -192,10 +181,10 @@ main {
 
 .patrol-route {
   fill: none;
-  stroke-width: 1.3px;
-  stroke-dasharray: 3 8;
+  stroke-width: 1px;
+  stroke-dasharray: 2 12;
   stroke-linecap: round;
-  opacity: 0.35;
+  opacity: 0.09;
   pointer-events: none;
 }
 
@@ -209,6 +198,18 @@ main {
 
 .station {
   filter: drop-shadow(0 0 4px rgb(159 210 255 / 58%));
+}
+
+.ship-hit {
+  fill: transparent;
+  stroke: transparent;
+  pointer-events: all;
+  cursor: pointer;
+}
+
+.star {
+  fill: #d9ecff;
+  pointer-events: none;
 }
 
 .dim {
@@ -245,6 +246,53 @@ main {
   display: block;
   margin-top: 6px;
   color: #9eb1c5;
+}
+
+.follow-mode {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+  padding: 8px 12px;
+  border: 1px solid rgb(117 210 255 / 55%);
+  border-radius: 999px;
+  color: #eaf8ff;
+  background: rgb(9 24 39 / 88%);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 42%);
+  backdrop-filter: blur(12px);
+  cursor: pointer;
+}
+
+.follow-mode[hidden] {
+  display: none;
+}
+
+.follow-mode strong {
+  color: #8edcff;
+}
+
+.follow-mode small {
+  color: #8297ab;
+}
+
+.follow-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #72d7ff;
+  box-shadow: 0 0 10px #72d7ff;
+  animation: follow-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes follow-pulse {
+  50% {
+    opacity: 0.45;
+    transform: scale(0.72);
+  }
 }
 
 @media (max-width: 900px) {
@@ -295,5 +343,9 @@ main {
 @media (prefers-reduced-motion: reduce) {
   .node {
     transition: none;
+  }
+
+  .follow-pulse {
+    animation: none;
   }
 }

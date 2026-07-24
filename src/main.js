@@ -31,12 +31,15 @@ for (const link of links) {
 for (const node of nodes) node.degree = degree.get(node.id) ?? 0;
 
 const svg = d3.select("#map");
+const starfield = svg.append("g").attr("class", "starfield");
 const stage = svg.append("g");
 const tooltip = document.querySelector("#tip");
 const summary = document.querySelector("#summary");
 const resetButton = document.querySelector("#reset");
 const addPlanetButton = document.querySelector("#add-planet");
 const addCrewmateButton = document.querySelector("#add-crewmate");
+const followModeButton = document.querySelector("#follow-mode");
+const followOwner = document.querySelector("#follow-owner");
 const width = window.innerWidth;
 const height = window.innerHeight - (width <= 560 ? 60 : 66);
 
@@ -46,8 +49,30 @@ if (!(resetButton instanceof HTMLButtonElement)) throw new Error("Reset button i
 if (!(addPlanetButton instanceof HTMLButtonElement)) throw new Error("Add planet button is missing");
 if (!(addCrewmateButton instanceof HTMLButtonElement))
   throw new Error("Add crewmate button is missing");
+if (!(followModeButton instanceof HTMLButtonElement))
+  throw new Error("Follow mode button is missing");
+if (!(followOwner instanceof HTMLElement)) throw new Error("Follow owner label is missing");
 
 let selectedId = null;
+let followedOwner = null;
+const followScale = width <= 560 ? 1.8 : 2.15;
+
+starfield
+  .selectAll("circle")
+  .data(
+    d3.range(Math.max(150, Math.floor((width * height) / 4200))).map(() => ({
+      x: Math.random() * width,
+      y: Math.random() * height,
+      radius: 0.35 + Math.random() ** 2 * 1.35,
+      opacity: 0.12 + Math.random() * 0.58,
+    })),
+  )
+  .join("circle")
+  .attr("class", "star")
+  .attr("cx", (star) => star.x)
+  .attr("cy", (star) => star.y)
+  .attr("r", (star) => star.radius)
+  .attr("opacity", (star) => star.opacity);
 
 function hash(text) {
   let value = 2166136261;
@@ -153,6 +178,89 @@ function patrolWaypoints(worker) {
   });
 }
 
+function patrolPose(worker, now) {
+  const waypoints = patrolWaypoints(worker);
+  const legs = worker.targets.map((node, index) => {
+    const from = waypoints[index];
+    const to = waypoints[(index + 1) % waypoints.length];
+    const distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
+    const orbitDuration = orbitSeconds(node) * 1000;
+    const dwellDuration = 1400 + (hash(`${worker.owner}:${node.id}:dwell`) % 1600);
+    const flightDuration = Math.max(
+      1800,
+      distance * (12 + orbitSeconds(node) * 1.15),
+    );
+    return {
+      node,
+      from,
+      to,
+      orbitDuration,
+      dwellDuration,
+      flightDuration,
+      duration: orbitDuration + dwellDuration + flightDuration,
+    };
+  });
+  const cycleDuration = d3.sum(legs, (leg) => leg.duration);
+  let elapsed = (now + worker.phase) % cycleDuration;
+  let leg = legs[0];
+  for (const candidate of legs) {
+    leg = candidate;
+    if (elapsed <= candidate.duration) break;
+    elapsed -= candidate.duration;
+  }
+
+  const centerAngle = Math.atan2(
+    leg.from[1] - leg.node.y,
+    leg.from[0] - leg.node.x,
+  );
+  const orbitRadius = radius(leg.node) + 19;
+  if (elapsed <= leg.orbitDuration) {
+    const progress = elapsed / leg.orbitDuration;
+    const angle = centerAngle + progress * Math.PI * 2;
+    return {
+      x: leg.node.x + Math.cos(angle) * orbitRadius,
+      y: leg.node.y + Math.sin(angle) * orbitRadius,
+      direction: (angle * 180) / Math.PI + 180,
+    };
+  }
+
+  elapsed -= leg.orbitDuration;
+  if (elapsed <= leg.dwellDuration) {
+    return {
+      x: leg.from[0],
+      y: leg.from[1],
+      direction: (centerAngle * 180) / Math.PI + 180,
+    };
+  }
+
+  const progress = Math.min(1, (elapsed - leg.dwellDuration) / leg.flightDuration);
+  const deltaX = leg.to[0] - leg.from[0];
+  const deltaY = leg.to[1] - leg.from[1];
+  const distance = Math.hypot(deltaX, deltaY) || 1;
+  const bendDirection = hash(`${worker.owner}:${leg.node.id}:bend`) % 2 ? 1 : -1;
+  const bend = Math.min(92, distance * 0.17) * bendDirection;
+  const controlX = (leg.from[0] + leg.to[0]) / 2 - (deltaY / distance) * bend;
+  const controlY = (leg.from[1] + leg.to[1]) / 2 + (deltaX / distance) * bend;
+  const inverse = 1 - progress;
+  const x =
+    inverse * inverse * leg.from[0] +
+    2 * inverse * progress * controlX +
+    progress * progress * leg.to[0];
+  const y =
+    inverse * inverse * leg.from[1] +
+    2 * inverse * progress * controlY +
+    progress * progress * leg.to[1];
+  const velocityX =
+    2 * inverse * (controlX - leg.from[0]) + 2 * progress * (leg.to[0] - controlX);
+  const velocityY =
+    2 * inverse * (controlY - leg.from[1]) + 2 * progress * (leg.to[1] - controlY);
+  return {
+    x,
+    y,
+    direction: (Math.atan2(velocityY, velocityX) * 180) / Math.PI + 90,
+  };
+}
+
 function trailSegments(points) {
   if (points.length < 2) return [[], [], []];
   const firstCut = Math.max(1, Math.floor(points.length * 0.45));
@@ -209,6 +317,28 @@ const homeTransform = d3.zoomIdentity
   .scale(homeScale);
 svg.call(zoom.transform, homeTransform);
 
+function startFollowing(event, worker) {
+  event.stopPropagation();
+  followedOwner = worker.owner;
+  followOwner.textContent = worker.owner;
+  followModeButton.hidden = false;
+  followCamera(worker.targets[0].x, worker.targets[0].y);
+}
+
+function stopFollowing() {
+  followedOwner = null;
+  followModeButton.hidden = true;
+}
+
+function followCamera(x, y) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  const transform = d3.zoomIdentity
+    .translate(width / 2, height / 2)
+    .scale(followScale)
+    .translate(-x, -y);
+  svg.call(zoom.transform, transform);
+}
+
 const linkLayerSelection = stage.append("g");
 let linkSelection = linkLayerSelection.selectAll("line");
 
@@ -242,22 +372,28 @@ function syncCrewFilters() {
         .append("filter")
         .attr("class", "crew-filter")
         .attr("color-interpolation-filters", "sRGB");
+      filter
+        .append("feColorMatrix")
+        .attr("in", "SourceGraphic")
+        .attr("type", "saturate")
+        .attr("values", "0.18")
+        .attr("result", "planet-luminance");
       filter.append("feFlood").attr("result", "crew-color");
       filter
-        .append("feComposite")
-        .attr("in", "crew-color")
-        .attr("in2", "SourceGraphic")
-        .attr("operator", "in")
-        .attr("result", "crew-tint");
-      filter
         .append("feBlend")
-        .attr("in", "SourceGraphic")
-        .attr("in2", "crew-tint")
-        .attr("mode", "multiply");
+        .attr("in", "planet-luminance")
+        .attr("in2", "crew-color")
+        .attr("mode", "multiply")
+        .attr("result", "tinted-planet");
+      filter
+        .append("feComposite")
+        .attr("in", "tinted-planet")
+        .attr("in2", "SourceGraphic")
+        .attr("operator", "in");
       return filter;
     })
     .attr("id", crewFilterId);
-  filters.select("feFlood").attr("flood-color", ownerColor).attr("flood-opacity", 0.82);
+  filters.select("feFlood").attr("flood-color", ownerColor);
 }
 
 function syncNodes() {
@@ -339,19 +475,16 @@ if (nodeLayer) {
 
 function drawOrbit(worker) {
   const node = worker.targets[0];
-  const spinner = d3.select(this).append("g");
-  if (motionAllowed) {
-    spinner
-      .append("animateTransform")
-      .attr("attributeName", "transform")
-      .attr("type", "rotate")
-      .attr("from", "0")
-      .attr("to", "360")
-      .attr("dur", `${orbitSeconds(node)}s`)
-      .attr("repeatCount", "indefinite");
-  }
+  const spinner = d3.select(this).append("g").attr("class", "orbit-spinner");
   const orbitRadius = radius(node) + 11;
   appendFadingTail(spinner, ownerColor(node), orbitRadius);
+  spinner
+    .append("circle")
+    .attr("class", "ship-hit")
+    .attr("cx", orbitRadius)
+    .attr("cy", 0)
+    .attr("r", 13)
+    .on("click", (event) => startFollowing(event, worker));
   spinner
     .append("image")
     .attr("class", "ship")
@@ -388,6 +521,11 @@ function drawStation(node) {
 
 function drawPatrolShip(worker) {
   const body = d3.select(this).append("g").attr("class", "worker-body");
+  body
+    .append("circle")
+    .attr("class", "ship-hit")
+    .attr("r", 13)
+    .on("click", (event) => startFollowing(event, worker));
   body
     .append("image")
     .attr("class", "ship")
@@ -455,7 +593,9 @@ function syncWorkers() {
       (enter) => enter.append("g").attr("class", "orbit").each(drawOrbit),
       (update) => update,
       (exit) => exit.remove(),
-    );
+    )
+    .attr("data-owner", (worker) => worker.owner)
+    .attr("aria-label", (worker) => `Follow ${worker.owner}`);
 
   stationSelection = stationLayer
     .selectAll("g.station-orbit")
@@ -473,7 +613,9 @@ function syncWorkers() {
       (enter) => enter.append("g").attr("class", "patrol-worker").each(drawPatrolShip),
       (update) => update,
       (exit) => exit.remove(),
-    );
+    )
+    .attr("data-owner", (worker) => worker.owner)
+    .attr("aria-label", (worker) => `Follow ${worker.owner}`);
 }
 
 syncWorkers();
@@ -491,6 +633,7 @@ function updateFocus() {
 }
 
 function reset() {
+  stopFollowing();
   selectedId = null;
   tooltip.hidden = true;
   updateFocus();
@@ -499,6 +642,7 @@ function reset() {
 
 svg.on("click", reset);
 resetButton.addEventListener("click", reset);
+followModeButton.addEventListener("click", reset);
 
 let playfulPlanetCount = 0;
 let playfulCrewCount = 0;
@@ -651,32 +795,33 @@ addCrewmateButton.addEventListener("click", () => {
 });
 
 if (motionAllowed) {
-  const patrol = (now) => {
+  const animateShips = (now) => {
+    orbitSelection.each(function moveOrbit(worker) {
+      const node = worker.targets[0];
+      const duration = orbitSeconds(node) * 1000;
+      const angle = (((now + worker.phase) % duration) / duration) * Math.PI * 2;
+      d3.select(this)
+        .select(".orbit-spinner")
+        .attr("transform", `rotate(${(angle * 180) / Math.PI})`);
+      if (followedOwner === worker.owner) {
+        const orbitRadius = radius(node) + 11;
+        followCamera(
+          node.x + Math.cos(angle) * orbitRadius,
+          node.y + Math.sin(angle) * orbitRadius,
+        );
+      }
+    });
+
     patrolSelection.each(function movePatrol(worker, index) {
-      const routeNodes = routeSelection.nodes();
-      const trailNodes = trailSelection.nodes();
-      const route = routeNodes[index];
-      if (!route) return;
-      const routeLength = route.getTotalLength();
-      if (!Number.isFinite(routeLength) || routeLength <= 0) return;
-
-      const cycleDuration =
-        orbitSeconds(worker.targets[0]) * 1000 * Math.max(1, worker.targets.length * 0.72);
-      const progress = ((now + worker.phase) % cycleDuration) / cycleDuration;
-      const distance = progress * routeLength;
-      const point = route.getPointAtLength(distance);
-      const nextPoint = route.getPointAtLength((distance + 2) % routeLength);
-      const direction =
-        (Math.atan2(nextPoint.y - point.y, nextPoint.x - point.x) * 180) / Math.PI + 90;
-
+      const pose = patrolPose(worker, now);
       worker.trail ??= [];
       const previous = worker.trail.at(-1);
-      if (!previous || Math.hypot(point.x - previous[0], point.y - previous[1]) >= 1.8) {
-        worker.trail.push([point.x, point.y]);
-        if (worker.trail.length > 32) worker.trail.shift();
+      if (!previous || Math.hypot(pose.x - previous[0], pose.y - previous[1]) >= 1.5) {
+        worker.trail.push([pose.x, pose.y]);
+        if (worker.trail.length > 150) worker.trail.shift();
       }
 
-      d3.select(trailNodes[index])
+      d3.select(trailSelection.nodes()[index])
         .selectAll("path")
         .attr("d", (_, layerIndex) => {
           const segment = trailSegments(worker.trail)[layerIndex];
@@ -684,13 +829,14 @@ if (motionAllowed) {
         });
 
       d3.select(this)
-        .attr("transform", `translate(${point.x} ${point.y})`)
+        .attr("transform", `translate(${pose.x} ${pose.y})`)
         .select(".worker-body")
-        .attr("transform", `rotate(${direction})`);
+        .attr("transform", `rotate(${pose.direction})`);
+      if (followedOwner === worker.owner) followCamera(pose.x, pose.y);
     });
-    window.requestAnimationFrame(patrol);
+    window.requestAnimationFrame(animateShips);
   };
-  window.requestAnimationFrame(patrol);
+  window.requestAnimationFrame(animateShips);
 }
 
 nodeSelection.call(
